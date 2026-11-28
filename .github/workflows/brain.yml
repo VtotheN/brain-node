@@ -29,20 +29,20 @@ jobs:
       - name: llama.cpp (cache)
         id: c
         uses: actions/cache/restore@v4
-        with: {path: llama-server, key: llama-server-v1}
+        with: {path: llama-server, key: llama-server-avx2-v2}
       - if: steps.c.outputs.cache-hit != 'true'
         name: compilar llama.cpp
         run: |
           git clone --depth 1 https://github.com/ggml-org/llama.cpp
-          cmake -S llama.cpp -B b -DLLAMA_CURL=OFF -DCMAKE_BUILD_TYPE=Release && cmake --build b -j4 --target llama-server
+          cmake -S llama.cpp -B b -DLLAMA_CURL=OFF -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON && cmake --build b -j4 --target llama-server
           mkdir llama-server && cp b/bin/llama-server b/bin/*.so* llama-server/ 2>/dev/null || true
       - if: steps.c.outputs.cache-hit != 'true'
         name: guardar cache ya (para que el relevo no recompile)
         uses: actions/cache/save@v4
-        with: {path: llama-server, key: llama-server-v1}
+        with: {path: llama-server, key: llama-server-avx2-v2}
       - name: servir y escuchar
         env: {BRAIN_KEY: "${{ secrets.BRAIN_KEY }}", REPO: "${{ github.repository }}", ISSUE: "${{ inputs.issue }}"}
         run: |
-          LD_LIBRARY_PATH=llama-server ./llama-server/llama-server -m model.gguf -t 4 -np 1 -c 16384 --jinja --host 127.0.0.1 --port 8080 &
+          (while true; do LD_LIBRARY_PATH=llama-server ./llama-server/llama-server -m model.gguf -t 4 -np 1 -c 16384 --jinja --host 127.0.0.1 --port 8080; echo "llama-server cayo ($?), reiniciando"; sleep 3; done) &
           for i in $(seq 1 240); do curl -s localhost:8080/health | grep -q ok && break; sleep 2; done
           python3 brain_poll.py
