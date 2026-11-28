@@ -3,9 +3,10 @@ on:
   workflow_dispatch:
     inputs:
       issue: {description: "numero del issue-cola", required: true}
+      runner: {description: "JSON: \"ubuntu-latest\" (GitHub) o [\"self-hosted\",\"linux\"] (tu maquina: GitHub solo ve texto cifrado)", default: "\"ubuntu-latest\""}
 jobs:
   brain:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
     timeout-minutes: 355
     permissions: {issues: write, contents: read, actions: write}
     env: {GH_TOKEN: "${{ github.token }}"}

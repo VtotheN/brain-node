@@ -2,6 +2,7 @@
 import os, json, time, threading, secrets
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from ask import call, alive
+from scrub import scrub_request, unscrub_response
 PORT=int(os.environ.get('BRIDGE_PORT','8091'))
 def sse(ev,data): return f'event: {ev}\ndata: {json.dumps(data)}\n\n'.encode()
 def synth(m):
@@ -37,7 +38,11 @@ class H(BaseHTTPRequestHandler):
         if not self.path.startswith('/v1/messages'): return self._json(404,{'error':'nf'})
         stream=q.get('stream',False); q['stream']=False; box={}
         def work():
-            try: box['r']=call('/v1/messages',q)
+            try:
+                q2,n=scrub_request(q); print(f'depurados: {n} valores sensibles reemplazados antes de salir',flush=True)
+                r=call('/v1/messages',q2)
+                if r['status']==200: r['body']=json.dumps(unscrub_response(json.loads(r['body'])))
+                box['r']=r
             except Exception as e: box['e']=str(e)
         th=threading.Thread(target=work); th.start()
         if not stream:

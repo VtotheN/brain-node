@@ -1,4 +1,4 @@
-import os, json, subprocess, gzip, base64
+import os, json, subprocess, gzip, base64, hashlib, tempfile
 def gh(*a):
     r=subprocess.run(['gh','api',*a],capture_output=True,text=True)
     if r.returncode: raise RuntimeError(r.stderr[:300])
@@ -30,3 +30,17 @@ def gather(comments,kind):
     return out
 def complete(d): return len(d['parts'])==d['n']
 def parts_list(d): return [d['parts'][i] for i in range(d['n'])]
+
+# --- secreto hacia adelante: X25519 efimero por sesion, mezclado con la clave maestra ---
+def _run(cmd,inp=None):
+    r=subprocess.run(cmd,input=inp,capture_output=True)
+    if r.returncode: raise ValueError('openssl: '+r.stderr.decode()[:200])
+    return r.stdout
+def newkey():
+    pem=_run(['openssl','genpkey','-algorithm','X25519']); pub=_run(['openssl','pkey','-pubout','-outform','DER'],pem)
+    return pem, base64.b64encode(pub).decode()
+def derive(pem,peer_b64,master):
+    with tempfile.TemporaryDirectory() as d:
+        kp,pp=os.path.join(d,'k'),os.path.join(d,'p'); open(kp,'wb').write(pem); open(pp,'wb').write(base64.b64decode(peer_b64))
+        sh=_run(['openssl','pkeyutl','-derive','-inkey',kp,'-peerkey',pp,'-peerform','DER'])
+    return hashlib.sha256(sh+master.encode()).hexdigest()
