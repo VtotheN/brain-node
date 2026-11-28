@@ -1,0 +1,36 @@
+name: bench
+on: workflow_dispatch
+permissions: {contents: read}
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env: {GH_TOKEN: "${{ github.token }}"}
+    steps:
+      - name: preparar
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          lscpu | grep -E "Model name|Flags" | cut -c1-300; free -g; df -h / | tail -1
+      - name: modelo Q2_K (tu release)
+        run: |
+          for p in $(gh release view model-v1 --repo "${{ github.repository }}" --json assets -q '.assets[].name' | sort); do gh release download model-v1 --repo "${{ github.repository }}" -p "$p" -O - >> q2.gguf; done; ls -l q2.gguf
+      - name: modelo Q3_K_S (HF, para ver si cabe en 15 GB de RAM)
+        run: curl -sL --retry 3 -o q3.gguf "https://huggingface.co/mradermacher/Huihui-Qwen3-30B-A3B-Instruct-2507-abliterated-GGUF/resolve/main/Huihui-Qwen3-30B-A3B-Instruct-2507-abliterated.Q3_K_S.gguf"; ls -l q3.gguf
+      - name: compilar llama.cpp (portable AVX2)
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp main
+          cmake -S main -B main/b -DLLAMA_CURL=OFF -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON >/dev/null
+          cmake --build main/b -j4 --target llama-bench 2>&1 | tail -2
+      - name: compilar ik_llama.cpp (portable AVX2)
+        run: |
+          git clone --depth 1 https://github.com/ikawrakow/ik_llama.cpp ik
+          cmake -S ik -B ik/b -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON -DLLAMA_CURL=OFF >/dev/null
+          cmake --build ik/b -j4 --target llama-bench 2>&1 | tail -2
+      - name: medir
+        run: |
+          B=main/b/bin/llama-bench; K=ik/b/bin/llama-bench
+          echo "=== MAINLINE Q2_K";  LD_LIBRARY_PATH=main/b/bin $B -m q2.gguf -t 4 -p 128 -n 32 -r 2 || true
+          echo "=== IK Q2_K";        LD_LIBRARY_PATH=ik/b/bin $K -m q2.gguf -t 4 -p 128 -n 32 -r 2 || true
+          echo "=== IK Q2_K rtr+fmoe"; LD_LIBRARY_PATH=ik/b/bin $K -m q2.gguf -t 4 -p 128 -n 32 -r 2 -rtr 1 -fmoe 1 || true
+          echo "=== MAINLINE Q3_K_S"; LD_LIBRARY_PATH=main/b/bin $B -m q3.gguf -t 4 -p 128 -n 32 -r 2 || true
+          echo "=== IK Q3_K_S rtr+fmoe"; LD_LIBRARY_PATH=ik/b/bin $K -m q3.gguf -t 4 -p 128 -n 32 -r 2 -rtr 1 -fmoe 1 || true
