@@ -1,0 +1,20 @@
+name: mirror
+on: workflow_dispatch
+permissions: {contents: write}
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env: {GH_TOKEN: "${{ github.token }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - name: bajar y partir (una sola vez; desde aca el modelo es tuyo)
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          mkdir parts && cd parts
+          curl -sL --retry 3 "https://huggingface.co/mradermacher/Huihui-Qwen3-30B-A3B-Instruct-2507-abliterated-GGUF/resolve/main/Huihui-Qwen3-30B-A3B-Instruct-2507-abliterated.Q2_K.gguf" | split -b 1900000000 -d -a 2 - part-
+          ls -l; du -sh .
+      - name: publicar en tu release
+        run: |
+          cd parts
+          gh release create model-v1 part-* --repo "${{ github.repository }}" --title model-v1 --notes "Qwen3-30B-A3B abliterated Q2_K en partes. Unir: cat part-* > model.gguf"

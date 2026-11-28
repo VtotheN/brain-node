@@ -1,26 +1,44 @@
-# corre DENTRO del runner: lee REQ cifrados del issue, los pasa al llama-server local, publica RES cifrados
-import os, time, json, urllib.request
-from gb import gh, enc, dec
+# corre DENTRO del runner: atiende pedidos cifrados del issue con el llama-server local. Relevo automatico entre runs.
+import os, sys, time, json, subprocess, urllib.request, urllib.error, datetime
+from gb import gh, post, unpack, gather, complete, parts_list
 REPO,ISSUE,KEY=os.environ['REPO'],os.environ['ISSUE'],os.environ['BRAIN_KEY']
-LLAMA=os.environ.get('LLAMA','http://127.0.0.1:8080'); end=time.time()+float(os.environ.get('MAX_S',20700))
-P=f'repos/{REPO}/issues/{ISSUE}'; seen=set(); beat=0
-cs=gh(P+'/comments?per_page=100') or []
-done={c['body'].split(':',2)[1] for c in cs if c['body'].startswith('RES:')}
-seen|={c['id'] for c in cs if c['body'].startswith('REQ:') and c['body'].split(':',2)[1] in done}
-while time.time()<end:
+LLAMA=os.environ.get('LLAMA','http://127.0.0.1:8080'); ME=int(os.environ.get('GITHUB_RUN_ID','0')); T0=time.time()
+MAX_S=float(os.environ.get('MAX_S',20400)); RELAUNCH_AT=float(os.environ.get('RELAUNCH_AT',MAX_S-1500))
+P=f'repos/{REPO}/issues/{ISSUE}'; handled=set(); beat=0; launched=False; maint=0
+def iso(t): return datetime.datetime.fromtimestamp(t,datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+def age(c): return time.time()-datetime.datetime.fromisoformat(c['created_at'].replace('Z','+00:00')).timestamp()
+def owner():
+    b=(gh(P) or {}).get('body') or ''; f=b.split()
+    try: return int(f[2]),time.time()-int(f[1])
+    except Exception: return 0,1e9
+def serve(rid,d):
+    try: req=unpack(parts_list(d),KEY)
+    except Exception: return
     try:
-        if time.time()-beat>90: gh('-X','PATCH',P,'-f',f'body=BEAT {int(time.time())}'); beat=time.time()
-        cs=gh(P+'/comments?per_page=100') or []
+        r=urllib.request.Request(LLAMA+req['path'],data=json.dumps(req['body']).encode(),headers={'Content-Type':'application/json'})
+        try: resp=urllib.request.urlopen(r,timeout=3600); out={'status':resp.status,'body':resp.read().decode()}
+        except urllib.error.HTTPError as e: out={'status':e.code,'body':e.read().decode()}
+    except Exception as e: out={'status':502,'body':json.dumps({'error':str(e)})}
+    post(P,'RES',rid,out,KEY); print('respondido',rid,out['status'],flush=True)
+while time.time()-T0<MAX_S:
+    try:
+        o,oage=owner()
+        if o>ME and oage<240: print('relevo: otro nodo (run %d) es el dueno, salgo'%o,flush=True); sys.exit(0)
+        if time.time()-beat>90: gh('-X','PATCH',P,'-f',f'body=BEAT {int(time.time())} {ME}'); beat=time.time()
+        if not launched and time.time()-T0>RELAUNCH_AT:
+            subprocess.run(['gh','workflow','run','brain.yml','--repo',REPO,'-f',f'issue={ISSUE}']); launched=True; print('relanzado el siguiente nodo',flush=True)
+        cs=gh(P+'/comments?per_page=100&since='+iso(time.time()-3600)) or []
+    except SystemExit: raise
     except Exception as e: print('gh:',e,flush=True); time.sleep(10); continue
-    for c in cs:
-        b=c['body']
-        if c['id'] in seen or not b.startswith('REQ:'): continue
-        seen.add(c['id']); _,rid,blob=b.split(':',2)
-        try: payload=json.loads(dec(blob,KEY))
-        except Exception: continue
-        try:
-            r=urllib.request.Request(LLAMA+'/v1/chat/completions',data=json.dumps(payload).encode(),headers={'Content-Type':'application/json'})
-            out=urllib.request.urlopen(r,timeout=1800).read().decode()
-        except Exception as e: out=json.dumps({'error':str(e)})
-        gh('-X','POST',P+'/comments','-f',f'body=RES:{rid}:'+enc(out,KEY)); print('respondido',rid,flush=True)
-    time.sleep(4)
+    res=gather(cs,'RES'); req=gather(cs,'REQ')
+    for rid,d in req.items():
+        if rid in handled or rid in res or not complete(d): continue
+        handled.add(rid); serve(rid,d)
+    if time.time()-maint>300:
+        maint=time.time()
+        for c in cs:
+            if age(c)>1200 and c['body'][:4] in ('REQ:','RES:'):
+                try: gh('-X','DELETE',f'repos/{REPO}/issues/comments/{c["id"]}')
+                except Exception: pass
+    time.sleep(3)
+print('fin de vida; el relevo ya esta en marcha' if launched else 'fin sin relevo',flush=True)
