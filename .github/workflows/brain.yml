@@ -1,0 +1,38 @@
+name: brain
+on:
+  workflow_dispatch:
+    inputs:
+      issue: {description: "numero del issue-cola", required: true}
+jobs:
+  brain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    permissions: {issues: write, contents: read}
+    env: {GH_TOKEN: "${{ github.token }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - name: liberar disco
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL && df -h / && free -g
+      - name: diagnostico del runner
+        run: |
+          nproc; lscpu | grep -E "Model name|Flags" | cut -c1-200; free -g; df -h /
+      - name: modelo (directo de Hugging Face, sin pasar por tu PC)
+        run: |
+          curl -sL --retry 3 -o model.gguf "https://huggingface.co/mradermacher/Huihui-Qwen3-30B-A3B-Instruct-2507-abliterated-GGUF/resolve/main/Huihui-Qwen3-30B-A3B-Instruct-2507-abliterated.Q2_K.gguf"
+          ls -l model.gguf
+      - name: llama.cpp
+        id: c
+        uses: actions/cache@v4
+        with: {path: llama-server, key: llama-server-v1}
+      - if: steps.c.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp
+          cmake -S llama.cpp -B b -DLLAMA_CURL=OFF -DCMAKE_BUILD_TYPE=Release && cmake --build b -j4 --target llama-server
+          mkdir llama-server && cp b/bin/llama-server b/bin/*.so* llama-server/ 2>/dev/null || true
+      - name: servir y escuchar
+        env: {BRAIN_KEY: "${{ secrets.BRAIN_KEY }}", REPO: "${{ github.repository }}", ISSUE: "${{ inputs.issue }}"}
+        run: |
+          LD_LIBRARY_PATH=llama-server ./llama-server/llama-server -m model.gguf -t 4 -c 4096 --host 127.0.0.1 --port 8080 &
+          for i in $(seq 1 180); do curl -s localhost:8080/health | grep -q ok && break; sleep 2; done
+          curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -d '{"messages":[{"role":"user","content":"Explica en tres frases que es un mixture of experts."}],"max_tokens":96}' | python3 -c "import sys,json;d=json.load(sys.stdin);print('VELOCIDAD tg t/s =',d['timings']['predicted_per_second'],'| pp t/s =',d['timings']['prompt_per_second']);print(d['choices'][0]['message']['content'])"
+          python3 brain_poll.py
