@@ -1,0 +1,42 @@
+name: bench2
+on: workflow_dispatch
+permissions: {contents: read}
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env: {GH_TOKEN: "${{ github.token }}"}
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+      - name: modelos
+        run: |
+          for p in $(gh release view model-v1 --repo "${{ github.repository }}" --json assets -q '.assets[].name' | sort); do gh release download model-v1 --repo "${{ github.repository }}" -p "$p" -O - >> q2.gguf; done
+          curl -sL --retry 3 -o q3.gguf "https://huggingface.co/mradermacher/Huihui-Qwen3-30B-A3B-Instruct-2507-abliterated-GGUF/resolve/main/Huihui-Qwen3-30B-A3B-Instruct-2507-abliterated.Q3_K_S.gguf"; ls -l *.gguf
+      - id: c
+        uses: actions/cache/restore@v4
+        with: {path: llama-server, key: llama-server-avx2-v2}
+      - if: steps.c.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp
+          cmake -S llama.cpp -B b -DLLAMA_CURL=OFF -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON >/dev/null && cmake --build b -j4 --target llama-server 2>&1 | tail -1
+          mkdir llama-server && cp b/bin/llama-server b/bin/*.so* llama-server/ 2>/dev/null || true
+      - name: medir
+        run: |
+          export LD_LIBRARY_PATH=llama-server
+          LONG=$(python3 -c "print('The quick brown fox jumps over the lazy dog. '*220)")
+          run() { # nombre modelo flags...
+            n=$1; m=$2; shift 2
+            ./llama-server/llama-server -m $m -t 4 -np 1 --host 127.0.0.1 --port 8080 "$@" >srv.log 2>&1 &
+            P=$!
+            for i in $(seq 1 150); do curl -s localhost:8080/health | grep -q ok && break; sleep 2; done
+            curl -s localhost:8080/completion -d '{"prompt":"Write a long story about a dragon.","n_predict":64,"cache_prompt":false}' >/dev/null
+            R1=$(curl -s localhost:8080/completion -d '{"prompt":"Write a long story about a dragon.","n_predict":96,"cache_prompt":false}' | python3 -c "import sys,json;t=json.load(sys.stdin)['timings'];print('tg=%.1f pp=%.1f'%(t['predicted_per_second'],t['prompt_per_second']))")
+            R2=$(curl -s localhost:8080/completion -d "$(python3 -c "import json,sys;print(json.dumps({'prompt':sys.argv[1],'n_predict':16,'cache_prompt':False}))" "$LONG")" | python3 -c "import sys,json;t=json.load(sys.stdin)['timings'];print('long pp=%.1f n=%d tg=%.1f'%(t['prompt_per_second'],t['prompt_n'],t['predicted_per_second']))")
+            echo "### $n | $R1 | $R2 | $(free -m | awk '/Mem/{print "used="$3"M avail="$7"M"}')"
+            kill $P; wait $P 2>/dev/null; sleep 3
+          }
+          run "Q2 c4096"           q2.gguf -c 4096
+          run "Q2 c16384"          q2.gguf -c 16384
+          run "Q2 c16384 jinja"    q2.gguf -c 16384 --jinja
+          run "Q2 c16384 mlock-off no-mmap" q2.gguf -c 16384 --no-mmap
+          run "Q3 c16384 jinja"    q3.gguf -c 16384 --jinja

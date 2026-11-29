@@ -51,7 +51,7 @@ def _walk(o,f):
     return o
 def scrub_request(q):
     m=_load(); st={'n':0}; q=_walk(q,lambda s:scrub_text(s,m,st)); _save(m); return q,st['n']
-PH=re.compile(r'<(?:PRIVKEY|APIKEY|CRED|SECRET|ADDR|EMAIL|IP|HOME|SEED|TERM|USER)_\d+>')
-def unscrub_text(t,m): return PH.sub(lambda mo:m['rev'].get(mo.group(),mo.group()),t) if isinstance(t,str) else t
+PH=re.compile(r'[<\[\(]?\b((?:PRIVKEY|APIKEY|CRED|SECRET|ADDR|EMAIL|IP|HOME|SEED|TERM|USER)_\d+)\b[>\]\)]?')   # tolera <X_1>, [X_1], (X_1), X_1
+def unscrub_text(t,m): return PH.sub(lambda mo:m['rev'].get('<'+mo.group(1)+'>',mo.group()),t) if isinstance(t,str) else t
 def unscrub_response(r):
     m=_load(); return _walk(r,lambda s:unscrub_text(s,m))
