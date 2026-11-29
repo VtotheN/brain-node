@@ -9,23 +9,23 @@ jobs:
       - name: disco
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/local/share/boost
-          lscpu | grep "Model name"; free -g | head -2; df -h / /mnt
+          lscpu | grep "Model name"; free -g | head -2; df -h /
       - name: bajar 235B IQ2_XXS (62GB)
         run: |
           T=$(date +%s)
-          curl -sL --retry 3 -o /mnt/m235.gguf "https://huggingface.co/mradermacher/Qwen3-235B-A22B-abliterated-i1-GGUF/resolve/main/Qwen3-235B-A22B-abliterated.i1-IQ2_XXS.gguf"
-          ls -l /mnt/m235.gguf; echo "bajada: $(( $(date +%s)-T )) s"; df -h /mnt | tail -1
+          curl -sL --retry 3 -o /home/runner/m235.gguf "https://huggingface.co/mradermacher/Qwen3-235B-A22B-abliterated-i1-GGUF/resolve/main/Qwen3-235B-A22B-abliterated.i1-IQ2_XXS.gguf"
+          ls -l /home/runner/m235.gguf; echo "bajada: $(( $(date +%s)-T )) s"; df -h / | tail -1
       - name: velocidad de disco
         run: |
           sudo sh -c 'echo 3 > /proc/sys/vm/drop_caches'
-          dd if=/mnt/m235.gguf of=/dev/null bs=1M count=4000 2>&1 | tail -1
+          dd if=/home/runner/m235.gguf of=/dev/null bs=1M count=4000 2>&1 | tail -1
       - id: c
         uses: actions/cache/restore@v4
         with: {path: llama-server, key: llama-server-avx2-v2}
       - name: servir 235B con mmap y medir
         run: |
           set +e; export LD_LIBRARY_PATH=llama-server
-          ./llama-server/llama-server -m /mnt/m235.gguf -t 4 -np 1 -c 2048 --host 127.0.0.1 --port 8080 >srv.log 2>&1 &
+          ./llama-server/llama-server -m /home/runner/m235.gguf -t 4 -np 1 -c 2048 --host 127.0.0.1 --port 8080 >srv.log 2>&1 &
           for i in $(seq 1 400); do curl -s localhost:8080/health | grep -q ok && break; sleep 3; done
           tail -3 srv.log
           for k in 1 2 3; do
