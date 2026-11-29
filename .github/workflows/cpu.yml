@@ -7,4 +7,5 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: echo "CPU=$(lscpu | grep 'Model name' | sed 's/.*: *//')"
+      - run: |
+          echo "CPU=$(lscpu | grep 'Model name' | cut -d: -f2)"
