@@ -26,13 +26,17 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
           nproc; lscpu | grep -E "Model name" ; free -g; df -h /
-      - name: modelo (primero tu release; si falta, Hugging Face)
+      - name: modelo (tu release Q3_K_S; si falta, Q2_K; si falta, Hugging Face)
         if: env.SKIP != '1'
         run: |
-          if gh release view model-v1 >/dev/null 2>&1; then
-            for p in $(gh release view model-v1 --json assets -q '.assets[].name' | sort); do gh release download model-v1 -p "$p" -O - >> model.gguf; done
-          fi
-          if [ ! -f model.gguf ] || [ "$(stat -c%s model.gguf)" -lt 11000000000 ]; then
+          for tag in model-q3 model-v1; do
+            if gh release view $tag >/dev/null 2>&1; then
+              rm -f model.gguf
+              for p in $(gh release view $tag --json assets -q '.assets[].name' | sort); do gh release download $tag -p "$p" -O - >> model.gguf; done
+              [ "$(stat -c%s model.gguf)" -gt 10000000000 ] && break
+            fi
+          done
+          if [ ! -f model.gguf ] || [ "$(stat -c%s model.gguf)" -lt 10000000000 ]; then
             rm -f model.gguf
             curl -sL --retry 3 -o model.gguf "https://huggingface.co/mradermacher/Huihui-Qwen3-30B-A3B-Instruct-2507-abliterated-GGUF/resolve/main/Huihui-Qwen3-30B-A3B-Instruct-2507-abliterated.Q2_K.gguf"
           fi
