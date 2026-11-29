@@ -22,21 +22,23 @@ jobs:
           mkdir llama-server && cp b/bin/llama-server b/bin/*.so* llama-server/ 2>/dev/null || true
       - name: medir
         run: |
+          set +e
           export LD_LIBRARY_PATH=llama-server
           LONG=$(python3 -c "print('The quick brown fox jumps over the lazy dog. '*220)")
           run() { # nombre modelo flags...
             n=$1; m=$2; shift 2
             ./llama-server/llama-server -m $m -t 4 -np 1 --host 127.0.0.1 --port 8080 "$@" >srv.log 2>&1 &
             P=$!
-            for i in $(seq 1 150); do curl -s localhost:8080/health | grep -q ok && break; sleep 2; done
+            for i in $(seq 1 300); do curl -s localhost:8080/health | grep -q ok && break; sleep 2; done
             curl -s localhost:8080/completion -d '{"prompt":"Write a long story about a dragon.","n_predict":64,"cache_prompt":false}' >/dev/null
             R1=$(curl -s localhost:8080/completion -d '{"prompt":"Write a long story about a dragon.","n_predict":96,"cache_prompt":false}' | python3 -c "import sys,json;t=json.load(sys.stdin)['timings'];print('tg=%.1f pp=%.1f'%(t['predicted_per_second'],t['prompt_per_second']))")
             R2=$(curl -s localhost:8080/completion -d "$(python3 -c "import json,sys;print(json.dumps({'prompt':sys.argv[1],'n_predict':16,'cache_prompt':False}))" "$LONG")" | python3 -c "import sys,json;t=json.load(sys.stdin)['timings'];print('long pp=%.1f n=%d tg=%.1f'%(t['prompt_per_second'],t['prompt_n'],t['predicted_per_second']))")
             echo "### $n | $R1 | $R2 | $(free -m | awk '/Mem/{print "used="$3"M avail="$7"M"}')"
             kill $P; wait $P 2>/dev/null; sleep 3
           }
-          run "Q2 c4096"           q2.gguf -c 4096
-          run "Q2 c16384"          q2.gguf -c 16384
-          run "Q2 c16384 jinja"    q2.gguf -c 16384 --jinja
-          run "Q2 c16384 mlock-off no-mmap" q2.gguf -c 16384 --no-mmap
-          run "Q3 c16384 jinja"    q3.gguf -c 16384 --jinja
+          run "Q2 frio c16384 jinja" q2.gguf -c 16384 --jinja
+          cat q2.gguf > /dev/null; free -m | awk '/Mem/{print "cache tras cat: "$6"M"}'
+          run "Q2 PRECALENTADO c16384 jinja" q2.gguf -c 16384 --jinja
+          run "Q2 PRECALENTADO again" q2.gguf -c 16384 --jinja
+          cat q3.gguf > /dev/null
+          run "Q3 PRECALENTADO c16384 jinja" q3.gguf -c 16384 --jinja || true
