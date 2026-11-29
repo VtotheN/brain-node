@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       issue: {description: "numero del issue-cola", required: true}
+      tries: {description: "re-sorteos de CPU ya hechos", default: "0"}
       runner: {description: "JSON: \"ubuntu-latest\" (GitHub) o [\"self-hosted\",\"linux\"] (tu maquina: GitHub solo ve texto cifrado)", default: "\"ubuntu-latest\""}
 jobs:
   brain:
@@ -12,11 +13,21 @@ jobs:
     env: {GH_TOKEN: "${{ github.token }}"}
     steps:
       - uses: actions/checkout@v4
+      - name: re-sorteo si CPU lenta (EPYC 7763 ~13 t/s vs ~23 en Zen4/5)
+        if: ${{ !contains(inputs.runner, 'self-hosted') }}
+        run: |
+          if lscpu | grep -q "EPYC 7763" && [ "${{ inputs.tries }}" -lt 4 ]; then
+            echo "CPU lenta, re-sorteo (intento ${{ inputs.tries }})"
+            gh workflow run brain.yml -f issue="${{ inputs.issue }}" -f tries=$(( ${{ inputs.tries }} + 1 ))
+            echo "SKIP=1" >> $GITHUB_ENV
+          fi
       - name: liberar disco + diagnostico
+        if: env.SKIP != '1'
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
           nproc; lscpu | grep -E "Model name" ; free -g; df -h /
       - name: modelo (primero tu release; si falta, Hugging Face)
+        if: env.SKIP != '1'
         run: |
           if gh release view model-v1 >/dev/null 2>&1; then
             for p in $(gh release view model-v1 --json assets -q '.assets[].name' | sort); do gh release download model-v1 -p "$p" -O - >> model.gguf; done
@@ -27,20 +38,22 @@ jobs:
           fi
           ls -l model.gguf
       - name: llama.cpp (cache)
+        if: env.SKIP != '1'
         id: c
         uses: actions/cache/restore@v4
         with: {path: llama-server, key: llama-server-avx2-v2}
-      - if: steps.c.outputs.cache-hit != 'true'
+      - if: env.SKIP != '1' && (steps.c.outputs.cache-hit != 'true')
         name: compilar llama.cpp
         run: |
           git clone --depth 1 https://github.com/ggml-org/llama.cpp
           cmake -S llama.cpp -B b -DLLAMA_CURL=OFF -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON && cmake --build b -j4 --target llama-server
           mkdir llama-server && cp b/bin/llama-server b/bin/*.so* llama-server/ 2>/dev/null || true
-      - if: steps.c.outputs.cache-hit != 'true'
+      - if: env.SKIP != '1' && (steps.c.outputs.cache-hit != 'true')
         name: guardar cache ya (para que el relevo no recompile)
         uses: actions/cache/save@v4
         with: {path: llama-server, key: llama-server-avx2-v2}
       - name: servir y escuchar
+        if: env.SKIP != '1'
         env: {BRAIN_KEY: "${{ secrets.BRAIN_KEY }}", REPO: "${{ github.repository }}", ISSUE: "${{ inputs.issue }}"}
         run: |
           (while true; do LD_LIBRARY_PATH=llama-server ./llama-server/llama-server -m model.gguf -t 4 -np 1 -c 16384 --jinja --host 127.0.0.1 --port 8080; echo "llama-server cayo ($?), reiniciando"; sleep 3; done) &
