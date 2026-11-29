@@ -1,0 +1,10 @@
+name: cpu
+on: workflow_dispatch
+permissions: {contents: read}
+jobs:
+  c:
+    strategy: {matrix: {n: [1,2,3,4,5,6,7,8,9,10,11,12]}}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "CPU=$(lscpu | grep 'Model name' | sed 's/.*: *//')"
