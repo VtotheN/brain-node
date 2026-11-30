@@ -1,0 +1,18 @@
+name: net
+on: workflow_dispatch
+permissions: {contents: read, issues: write}
+jobs:
+  probe:
+    strategy: {fail-fast: false, matrix: {role: [a, b]}}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env: {GH_TOKEN: "${{ github.token }}", BK: "${{ secrets.BRAIN_KEY }}", REPO: "${{ github.repository }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          lscpu | grep "Model name"; curl -s ifconfig.me; echo
+          curl -sL https://github.com/ekzhang/bore/releases/download/v0.6.0/bore-v0.6.0-x86_64-unknown-linux-musl.tar.gz | tar xz
+          sudo curl -sL -o /usr/local/bin/websocat https://github.com/vi/websocat/releases/download/v1.13.0/websocat.x86_64-unknown-linux-musl
+          sudo curl -sL -o /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          sudo chmod +x /usr/local/bin/websocat /usr/local/bin/cloudflared
+          python3 netprobe.py ${{ matrix.role }}
