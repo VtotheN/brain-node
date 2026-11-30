@@ -37,7 +37,7 @@ jobs:
           ENC=$(printf '%s' "$A" | openssl enc -aes-256-cbc -pbkdf2 -a -A -pass env:BK)
           gh issue comment 1 --repo ${{ github.repository }} --body "RPCADDR $ENC"
           for i in $(seq 1 180); do gh issue view 1 --repo ${{ github.repository }} --json comments -q '.comments[-5:][].body' | grep -q RPCDONE && break; sleep 10; done
-          tail -3 rpc.log; tail -3 st.log
+          echo '--- rpc.log'; tail -8 rpc.log | cut -c1-200; tail -2 st.log
   client:
     needs: build
     runs-on: ubuntu-latest
@@ -60,16 +60,17 @@ jobs:
           printf 'foreground=yes\nsslVersion=TLSv1.2\nclient=yes\n[rpc]\naccept=127.0.0.1:50054\nconnect=%s\nciphers=PSK\nPSKsecrets=%s/psk.txt\n' "$A" "$PWD" > c.conf
           stunnel c.conf >cst.log 2>&1 &
           sleep 3
-          python3 - <<'P'
-          import socket,time
-          s=[]
+          python3 - "$A" <<'P'
+          import socket,sys,time
+          h,p=sys.argv[1].split(':'); s=[]
           for _ in range(8):
-              t=time.time(); c=socket.create_connection(('127.0.0.1',50054),timeout=20); c.close(); s.append(round((time.time()-t)*1000))
-          print('RTT via tunel cifrado ms:',s)
+              t=time.time(); c=socket.create_connection((h,int(p)),timeout=20); s.append(round((time.time()-t)*1000)); c.close()
+          print('RTT TCP real a bore.pub ms:',s)
           P
           T=$(date +%s)
           ./out/llama-server -m m.gguf --rpc 127.0.0.1:50054 -ngl 24 -t 4 -np 1 -c 2048 --host 127.0.0.1 --port 8080 >srv.log 2>&1 &
           for i in $(seq 1 600); do curl -s localhost:8080/health | grep -q ok && break; sleep 3; done
-          echo "carga con RPC: $(( $(date +%s)-T )) s"; grep -iE "rpc|offload" srv.log | head -6
+          echo "carga con RPC: $(( $(date +%s)-T )) s"; grep -iE "rpc|offload|buffer size|device" srv.log | head -14
           for k in 1 2; do curl -s -m 600 localhost:8080/completion -d '{"prompt":"Explain what a mixture of experts model is.","n_predict":32,"cache_prompt":false}' | python3 -c "import sys,json;t=json.load(sys.stdin)['timings'];print('RPC tg=%.2f pp=%.2f'%(t['predicted_per_second'],t['prompt_per_second']))"; done
+          echo "--- srv.log tail"; tail -4 srv.log | cut -c1-200
           gh issue comment 1 --repo ${{ github.repository }} --body "RPCDONE"
