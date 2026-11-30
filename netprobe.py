@@ -62,7 +62,8 @@ def grab(path,pat,secs=40):
     t0=time.time()
     import re
     while time.time()-t0<secs:
-        m=re.search(pat,open(path).read())
+        try: m=re.search(pat,open(path).read())
+        except FileNotFoundError: m=None
         if m: return m.group(0)
         time.sleep(1)
 if __name__=='__main__':
