@@ -9,8 +9,8 @@ jobs:
       - run: |
           git clone --depth 1 https://github.com/ggml-org/llama.cpp
           cmake -S llama.cpp -B b -DLLAMA_CURL=OFF -DGGML_RPC=ON -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON >/dev/null
-          cmake --build b -j4 --target llama-server rpc-server 2>&1 | tail -1
-          mkdir out && cp b/bin/llama-server b/bin/rpc-server b/bin/*.so* out/
+          cmake --build b -j4 --target llama-server ggml-rpc-server 2>&1 | tail -1
+          mkdir out && cp b/bin/llama-server b/bin/ggml-rpc-server b/bin/*.so* out/
       - uses: actions/upload-artifact@v4
         with: {name: bin, path: out}
   worker:
@@ -27,7 +27,7 @@ jobs:
           curl -sL https://github.com/ekzhang/bore/releases/download/v0.6.0/bore-v0.6.0-x86_64-unknown-linux-musl.tar.gz | tar xz
           PSK=$(printf '%s' "$BK" | sha256sum | cut -c1-48); echo "rpc:$PSK" > psk.txt; chmod 600 psk.txt
           export LD_LIBRARY_PATH=out
-          ./out/rpc-server -H 127.0.0.1 -p 50052 -t 4 >rpc.log 2>&1 &
+          ./out/ggml-rpc-server -H 127.0.0.1 -p 50052 -t 4 >rpc.log 2>&1 &
           printf 'foreground=yes\nsslVersion=TLSv1.2\n[rpc]\naccept=127.0.0.1:50053\nconnect=127.0.0.1:50052\nciphers=PSK\nPSKsecrets=%s/psk.txt\n' "$PWD" > s.conf
           stunnel s.conf >st.log 2>&1 &
           sleep 3
