@@ -1,0 +1,12 @@
+name: mesh
+on: workflow_dispatch
+permissions: {contents: read, issues: write}
+jobs:
+  m:
+    strategy: {fail-fast: false, matrix: {n: [1,2,3,4,5,6,7,8]}}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: {GH_TOKEN: "${{ github.token }}", BK: "${{ secrets.BRAIN_KEY }}", REPO: "${{ github.repository }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 meshprobe.py ${{ matrix.n }}
