@@ -23,6 +23,21 @@ def rescue_tools(resp,names):
         if rest or pos==0: out.append({'type':'text','text':rest if pos else t})
     if found: resp=dict(resp,content=out,stop_reason='tool_use')
     return resp
+def slim_tools(q):
+    """Claude Code manda descripciones de herramientas de cientos de tokens; un 30B cuantizado se confunde y el prefill es lento."""
+    def cut(t,n): 
+        t=(t or '').strip().split('\n')[0]; return t[:n]
+    def slim(sc):
+        if isinstance(sc,dict):
+            o={k:slim(v) for k,v in sc.items() if k not in ('$schema','additionalProperties')}
+            if isinstance(o.get('description'),str): o['description']=cut(o['description'],70)
+            return o
+        if isinstance(sc,list): return [slim(x) for x in sc]
+        return sc
+    SHORT={'Write':'Crea un archivo NUEVO con el contenido dado (ruta absoluta).','Bash':'Ejecuta un comando de shell y devuelve la salida.','Read':'Lee un archivo (ruta absoluta).','Edit':'Reemplaza texto exacto en un archivo YA EXISTENTE (no crea archivos).'}
+    if q.get('tools'):
+        q=dict(q); q['tools']=[dict(t,description=SHORT.get(t['name'],cut(t.get('description'),140)),input_schema=slim(t.get('input_schema',{}))) for t in q['tools']]
+    return q
 def sse(ev,data): return f'event: {ev}\ndata: {json.dumps(data)}\n\n'.encode()
 def synth(m):
     """respuesta completa -> eventos SSE de Anthropic"""
@@ -58,7 +73,7 @@ class H(BaseHTTPRequestHandler):
         stream=q.get('stream',False); q['stream']=False; box={}
         def work():
             try:
-                q2,n=scrub_request(q); print(f'depurados: {n} valores sensibles reemplazados antes de salir',flush=True)
+                q2,n=scrub_request(slim_tools(q)); print(f'depurados: {n} valores sensibles reemplazados antes de salir; req={len(json.dumps(q2))} chars (~{len(json.dumps(q2))//3} tok), msgs={len(q2.get("messages",[]))}',flush=True); open('/tmp/qwen-lastreq.json','w').write(json.dumps(q2))
                 r=call('/v1/messages',q2)
                 if r['status']==200: r['body']=json.dumps(rescue_tools(unscrub_response(json.loads(r['body'])),{t['name'] for t in q.get('tools',[])}))
                 box['r']=r

@@ -37,9 +37,12 @@ while time.time()-T0<MAX_S:
             try: sessions[h[1]]=derive(RPEM,h[2],KEY)
             except Exception as e: print('hello invalido',e,flush=True)
     res=gather(cs,'RES'); req=gather(cs,'REQ')
-    for rid,d in req.items():
-        K=sessions.get(rid.split('.')[0])
-        if rid in handled or rid in res or not complete(d) or not K: continue
+    pend=[(rid,d) for rid,d in req.items() if rid not in handled and rid not in res and complete(d) and sessions.get(rid.split('.')[0])]
+    last={}
+    for rid,d in pend: last[rid.split('.')[0]]=rid
+    for rid,d in pend:
+        K=sessions[rid.split('.')[0]]
+        if last[rid.split('.')[0]]!=rid: handled.add(rid); print('descartado pedido huerfano',rid,flush=True); continue
         handled.add(rid); serve(rid,d,K)
     if time.time()-maint>300:
         maint=time.time()
