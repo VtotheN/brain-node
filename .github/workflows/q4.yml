@@ -1,0 +1,35 @@
+name: q4
+on: workflow_dispatch
+permissions: {contents: read}
+jobs:
+  b:
+    strategy: {fail-fast: false, matrix: {q: [Q3_K_S, Q4_K_M]}}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          lscpu | grep "Model name"
+          curl -sL --retry 3 -o m.gguf "https://huggingface.co/mradermacher/Huihui-Qwen3-30B-A3B-Instruct-2507-abliterated-GGUF/resolve/main/Huihui-Qwen3-30B-A3B-Instruct-2507-abliterated.${{ matrix.q }}.gguf"; ls -l m.gguf
+      - id: c
+        uses: actions/cache/restore@v4
+        with: {path: llama-server, key: llama-server-avx2-v2}
+      - run: |
+          set +e; export LD_LIBRARY_PATH=llama-server
+          ./llama-server/llama-server -m m.gguf -t 4 -np 1 -c 8192 --jinja --host 127.0.0.1 --port 8080 >srv.log 2>&1 &
+          for i in $(seq 1 300); do curl -s localhost:8080/health | grep -q ok && break; sleep 2; done
+          cat > tools.json <<'J'
+          {"messages":[{"role":"system","content":"Eres un agente. Directorio de trabajo: /work. Para crear un archivo nuevo usa Write. Para ejecutar usa Bash. Si algo falla, no repitas igual."},{"role":"user","content":"Crea /work/primos.py que imprima los primos menores que 60 separados por coma."}],
+          "tools":[{"type":"function","function":{"name":"Write","description":"Crea un archivo nuevo","parameters":{"type":"object","properties":{"file_path":{"type":"string"},"content":{"type":"string"}},"required":["file_path","content"]}}},
+                   {"type":"function","function":{"name":"Bash","description":"Ejecuta un comando de shell","parameters":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}}},
+                   {"type":"function","function":{"name":"Edit","description":"Edita un archivo existente reemplazando texto","parameters":{"type":"object","properties":{"file_path":{"type":"string"},"old_string":{"type":"string"},"new_string":{"type":"string"}},"required":["file_path","old_string","new_string"]}}}],
+          "max_tokens":400,"temperature":0}
+          J
+          for k in 1 2 3; do
+            curl -s -m 900 localhost:8080/v1/chat/completions -d @tools.json | python3 -c "
+          import sys,json
+          d=json.load(sys.stdin);m=d['choices'][0]['message'];t=d.get('timings',{})
+          tc=m.get('tool_calls') or []
+          print('TOOLS:',[(c['function']['name'],c['function']['arguments'][:90]) for c in tc],'| texto:',(m.get('content') or '')[:100].replace(chr(10),' '),'| tg=%.1f pp=%.1f'%(t.get('predicted_per_second',0),t.get('prompt_per_second',0)))"
+          done
+          free -m | awk '/Mem/{print "avail="$7"M cache="$6"M"}'

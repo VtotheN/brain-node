@@ -4,6 +4,25 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from ask import call, alive
 from scrub import scrub_request, unscrub_response
 PORT=int(os.environ.get('BRIDGE_PORT','8091'))
+import re
+TC=re.compile(r'[<\[]+[^<>\[\]\n/{]{0,24}[>\]]+\s*(\{.*?\})\s*[<\[]+/[^<>\[\]\n]{0,24}[>\]]+',re.S)
+def rescue_tools(resp,names):
+    """Q2/Q3 a veces rompe la etiqueta <tool_call> (ej. <工具>): rescatar JSON {name,arguments} del texto."""
+    out=[]; found=False
+    for b in resp.get('content',[]):
+        if b.get('type')!='text': out.append(b); continue
+        t=b['text']; pos=0
+        for m in TC.finditer(t):
+            try: j=json.loads(m.group(1))
+            except Exception: continue
+            if j.get('name') not in names or not isinstance(j.get('arguments',{}),dict): continue
+            pre=t[pos:m.start()].strip()
+            if pre: out.append({'type':'text','text':pre})
+            out.append({'type':'tool_use','id':'toolu_'+secrets.token_hex(8),'name':j['name'],'input':j.get('arguments',{})}); pos=m.end(); found=True
+        rest=t[pos:].strip()
+        if rest or pos==0: out.append({'type':'text','text':rest if pos else t})
+    if found: resp=dict(resp,content=out,stop_reason='tool_use')
+    return resp
 def sse(ev,data): return f'event: {ev}\ndata: {json.dumps(data)}\n\n'.encode()
 def synth(m):
     """respuesta completa -> eventos SSE de Anthropic"""
@@ -41,7 +60,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 q2,n=scrub_request(q); print(f'depurados: {n} valores sensibles reemplazados antes de salir',flush=True)
                 r=call('/v1/messages',q2)
-                if r['status']==200: r['body']=json.dumps(unscrub_response(json.loads(r['body'])))
+                if r['status']==200: r['body']=json.dumps(rescue_tools(unscrub_response(json.loads(r['body'])),{t['name'] for t in q.get('tools',[])}))
                 box['r']=r
             except Exception as e: box['e']=str(e)
         th=threading.Thread(target=work); th.start()
