@@ -1,0 +1,28 @@
+name: bench4
+on: workflow_dispatch
+permissions: {contents: read}
+jobs:
+  b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env: {GH_TOKEN: "${{ github.token }}"}
+    steps:
+      - run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          lscpu | grep "Model name"
+          for p in $(gh release view model-v1 --repo "${{ github.repository }}" --json assets -q '.assets[].name' | sort); do gh release download model-v1 --repo "${{ github.repository }}" -p "$p" -O - >> /home/runner/draft.gguf; done
+          curl -sL --retry 3 -o /home/runner/t235.gguf "https://huggingface.co/mradermacher/Qwen3-235B-A22B-abliterated-i1-GGUF/resolve/main/Qwen3-235B-A22B-abliterated.i1-IQ2_XXS.gguf"
+          ls -l /home/runner/*.gguf
+      - id: c
+        uses: actions/cache/restore@v4
+        with: {path: llama-server, key: llama-server-avx2-v2}
+      - name: especulativo 235B + draft 30B
+        run: |
+          set +e; export LD_LIBRARY_PATH=llama-server
+          ./llama-server/llama-server -m /home/runner/t235.gguf -md /home/runner/draft.gguf -t 4 -np 1 -c 2048 -cd 2048 --draft-max 8 --draft-min 1 --host 127.0.0.1 --port 8080 >srv.log 2>&1 &
+          for i in $(seq 1 600); do curl -s localhost:8080/health | grep -q ok && break; sleep 3; done
+          tail -2 srv.log | cut -c1-200
+          for P in "Explain briefly what a mixture of experts model is." "Write a Python function that checks if a number is prime, with a short explanation." ; do
+            curl -s -m 1700 localhost:8080/completion -d "$(python3 -c "import json,sys;print(json.dumps({'prompt':sys.argv[1],'n_predict':48,'cache_prompt':False,'temperature':0}))" "$P")" | python3 -c "import sys,json;d=json.load(sys.stdin);t=d['timings'];print('TG=%.3f draft_n=%s accepted=%s'%(t['predicted_per_second'],t.get('draft_n'),t.get('draft_n_accepted')));print(d['content'][:120].replace(chr(10),' '))"
+          done
+          grep -iE "draft|accept|spec" srv.log | tail -6 | cut -c1-200
